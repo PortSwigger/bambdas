@@ -5,6 +5,111 @@ Please do not manually edit this file, or include any changes to this file in pu
 -->
 # Custom Scan Checks
 Documentation: [Custom scan checks](https://portswigger.net/burp/documentation/desktop/extend-burp/custom-scan-checks)
+## [AkamaiPragmaDebugInformationDisclosure.bambda](https://github.com/PortSwigger/bambdas/blob/main/CustomScanChecks/AkamaiPragmaDebugInformationDisclosure.bambda)
+### Detects Akamai Pragma debug information disclosure. Sends the akamai-x-get-extracted-values Pragma directive and reports any non-blank PMUSER_ values returned in X-Akamai-Session-Info response headers.
+#### Author: d0ge (https://github.com/d0ge)
+```java
+String pragmaDirective = "akamai-x-get-extracted-values";
+java.util.regex.Pattern sessionInfoPattern = java.util.regex.Pattern.compile(
+        "name=(PMUSER_[^;\\s]*)\\s*;\\s*value=(.*)",
+        java.util.regex.Pattern.CASE_INSENSITIVE
+);
+
+HttpRequest baseRequest = requestResponse.request();
+HttpRequest probeRequest;
+
+if (baseRequest.hasHeader("Pragma"))
+{
+    probeRequest = baseRequest.withUpdatedHeader(
+            "Pragma",
+            baseRequest.headerValue("Pragma") + ", " + pragmaDirective
+    );
+}
+else
+{
+    probeRequest = baseRequest.withAddedHeader("Pragma", pragmaDirective);
+}
+
+HttpRequestResponse probe = http.sendRequest(probeRequest);
+
+if (probe == null || !probe.hasResponse())
+{
+    return AuditResult.auditResult();
+}
+
+List<String> disclosedValues = new ArrayList<>();
+
+for (HttpHeader header : probe.response().headers())
+{
+    if (!header.name().equalsIgnoreCase("X-Akamai-Session-Info"))
+    {
+        continue;
+    }
+
+    java.util.regex.Matcher matcher = sessionInfoPattern.matcher(header.value());
+    if (!matcher.find())
+    {
+        continue;
+    }
+
+    String pmuserName = matcher.group(1);
+    String pmuserValue = matcher.group(2).trim();
+
+    if (!pmuserValue.isBlank())
+    {
+        disclosedValues.add(pmuserName + " = " + pmuserValue);
+    }
+}
+
+if (disclosedValues.isEmpty())
+{
+    return AuditResult.auditResult();
+}
+
+StringBuilder detail = new StringBuilder();
+detail.append("<p>The server returned Akamai debug information in response to the ")
+      .append("<code>Pragma: ")
+      .append(utilities().htmlUtils().encode(pragmaDirective))
+      .append("</code> request header.</p>")
+      .append("<p>The following <code>X-Akamai-Session-Info</code> PMUSER values were disclosed:</p><ul>");
+
+for (String disclosedValue : disclosedValues)
+{
+    detail.append("<li><code>")
+          .append(utilities().htmlUtils().encode(disclosedValue))
+          .append("</code></li>");
+}
+detail.append("</ul>");
+
+String background =
+        "<p>Akamai edge servers can return the values of user-defined variables (PMUSER_*) "
+        + "set by the property configuration when a request contains the "
+        + "<code>Pragma: akamai-x-get-extracted-values</code> debug header. The values are returned "
+        + "in <code>X-Akamai-Session-Info</code> response headers and may expose internal "
+        + "configuration, routing decisions or other sensitive data.</p>";
+
+String remediation =
+        "<p>Restrict Akamai debug Pragma headers so that they are only honoured for trusted clients, "
+        + "or strip the <code>X-Akamai-Session-Info</code> response headers at the edge for "
+        + "production traffic. Do not store sensitive data in PMUSER variables that can be "
+        + "returned to clients.</p>";
+
+AuditIssue auditIssue = AuditIssue.auditIssue(
+        "Akamai Pragma debug information disclosure",
+        detail.toString(),
+        remediation,
+        requestResponse.request().httpService().toString(),
+        AuditIssueSeverity.INFORMATION,
+        AuditIssueConfidence.CERTAIN,
+        background,
+        null,
+        AuditIssueSeverity.INFORMATION,
+        probe
+);
+
+return AuditResult.auditResult(List.of(auditIssue));
+
+```
 ## [CORSMisconfiguration.bambda](https://github.com/PortSwigger/bambdas/blob/main/CustomScanChecks/CORSMisconfiguration.bambda)
 ### Identifies CORS misconfiguration.
 #### Author: PortSwigger
